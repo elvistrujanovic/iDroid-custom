@@ -95,9 +95,9 @@ func TestADC(t *testing.T) {
 	}
 	// Truncated literal, truncated matches, and out-of-range back-reference must fail.
 	for _, bad := range [][]byte{
-		{0x82, 'a', 'b'},       // literal past input end
-		{0x40, 0x00},           // long match cut short
-		{0x04},                 // short match cut short
+		{0x82, 'a', 'b'},        // literal past input end
+		{0x40, 0x00},            // long match cut short
+		{0x04},                  // short match cut short
 		{0x80, 'a', 0x04, 0x05}, // match before output start
 	} {
 		if err := adcDecode(bad, make([]byte, 4)); err == nil {

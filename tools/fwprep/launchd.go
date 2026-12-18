@@ -19,7 +19,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v31\n"
+const launchdPruneVersion = "p1-2-d27ap-appleid-v1\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -695,7 +695,7 @@ func disabledLabels(watch bool) []string {
 		return launchdDisabledLabels
 	}
 	var out []string
-	for _, l := range launchdDisabledLabels {
+	for _, l := range FilterDisabledAppleServices(launchdDisabledLabels) {
 		if !watchOwnLabels[l] {
 			out = append(out, l)
 		}
@@ -709,7 +709,7 @@ func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocFor(doc, false) }
 func pruneLaunchdDocFor(doc map[string]any, watch bool) {
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok {
 		disabled := map[string]bool{}
-		for _, l := range disabledLabels(watch) {
+		for _, l := range FilterDisabledAppleServices(disabledLabels(watch)) {
 			disabled[l] = true
 		}
 		for key, rawJob := range lds {

@@ -197,12 +197,12 @@ type regNode struct {
 // Values iBoot would fill in from syscfg; anything else left as a placeholder is dropped.
 var fills = map[string][]byte{
 	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
-	"mlb-serial-number":       []byte("C07D27000000000AB\x00"),
+	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
 	"region-info":             []byte("CH/A\x00"),
 	"model-number":            []byte("MPUX3\x00"),
 	"regulatory-model-number": []byte("A2649\x00"),
 	"config-number":           make([]byte, 16),
-	"unique-chip-id":          u64(0x001A2B3C4D5E6F70),
+	"unique-chip-id":          D27APUniqueChipIDBytes(),
 	"chip-id":                 u32(0x8110),
 	"board-id":                u32(0x0E),
 	"mac-address-wifi0":       {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
@@ -259,7 +259,7 @@ var watchAdded = map[string][]kv{
 // is the phone's, for the phone's reason: it has SpringBoard, and an activation to be past.
 var padFills = map[string][]byte{
 	"serial-number":           []byte("F2LXJ0NN0J31\x00"),
-	"mlb-serial-number":       []byte("C07J31000000000AB\x00"),
+	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
 	"region-info":             []byte("LL/A\x00"),
 	"model-number":            []byte("MK7M3\x00"),
 	"regulatory-model-number": []byte("A2567\x00"),
@@ -1036,4 +1036,19 @@ func registryCmd(args []string) error {
 		usage()
 	}
 	return makeRegistry(fl.Arg(0), fl.Arg(1), *camera)
+}
+
+// applyD27APRegistrySpoof overrides root and /chosen Device Tree properties with D27APCustomIdentity.
+func applyD27APRegistrySpoof(props map[string]any) {
+	if props == nil {
+		return
+	}
+	props["serial-number"] = D27APCStringBytes(D27APCustomIdentity.SerialNumber)
+	props["mlb-serial-number"] = D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber)
+	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
+	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
+	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
+	props["unique-chip-id"] = D27APUniqueChipIDBytes()
+	props["chip-id"] = D27APChipIDBytes()
+	props["board-id"] = D27APBoardIDBytes()
 }
