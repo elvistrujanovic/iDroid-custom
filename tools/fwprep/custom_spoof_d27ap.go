@@ -12,6 +12,7 @@ var D27APCustomIdentity = struct {
 	TargetType      string
 	PlatformName    string
 	ModelNumber     string
+	RegionInfo      string
 	RegulatoryModel string
 	ChipID          uint32
 	BoardID         uint32
@@ -28,6 +29,7 @@ var D27APCustomIdentity = struct {
 	TargetType:      "D27AP",
 	PlatformName:    "t8110",
 	ModelNumber:     "MPWH3ZD/A",
+	RegionInfo:      "ZD/A",
 	RegulatoryModel: "A2882",
 	ChipID:          0x00008110, // 33040
 	BoardID:         0x00000018, // 24

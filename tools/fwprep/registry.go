@@ -198,8 +198,8 @@ type regNode struct {
 var fills = map[string][]byte{
 	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
 	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
-	"region-info":             []byte("CH/A\x00"),
-	"model-number":            []byte("MPUX3\x00"),
+	"region-info":             D27APCStringBytes(D27APCustomIdentity.RegionInfo),
+	"model-number":            D27APCStringBytes(D27APCustomIdentity.ModelNumber),
 	"regulatory-model-number": []byte("A2649\x00"),
 	"config-number":           make([]byte, 16),
 	"unique-chip-id":          D27APUniqueChipIDBytes(),
@@ -260,8 +260,8 @@ var watchAdded = map[string][]kv{
 var padFills = map[string][]byte{
 	"serial-number":           []byte("F2LXJ0NN0J31\x00"),
 	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
-	"region-info":             []byte("LL/A\x00"),
-	"model-number":            []byte("MK7M3\x00"),
+	"region-info":             D27APCStringBytes(D27APCustomIdentity.RegionInfo),
+	"model-number":            D27APCStringBytes(D27APCustomIdentity.ModelNumber),
 	"regulatory-model-number": []byte("A2567\x00"),
 	"board-id":                u32(0x04),
 }
@@ -866,7 +866,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "13\n"
+const registryVersion = "13\n-d27ap-v2"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
@@ -1048,6 +1048,9 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
 	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
 	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
+	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.ModelNumber)
+	props["region-info"] = D27APCStringBytes(D27APCustomIdentity.RegionInfo)
+	props["regulatory-model-number"] = D27APCStringBytes(D27APCustomIdentity.RegulatoryModel)
 	props["unique-chip-id"] = D27APUniqueChipIDBytes()
 	props["chip-id"] = D27APChipIDBytes()
 	props["board-id"] = D27APBoardIDBytes()
