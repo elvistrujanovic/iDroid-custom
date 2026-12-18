@@ -2,12 +2,12 @@
 """
 Automated iDroid Fork Patcher for D27AP (iPhone 14 / t8110) Spoof & Apple Services.
 - Injects custom_spoof_d27ap.go with D27AP / MPWH3ZD/A (ZD/A) / LP9MWLFG2V / ECID / UUID / IMEI / EID.
-- Hooks tools/fwprep/registry.go so buildRegistry / compileRegistry calls applyD27APRegistrySpoof(...)
-  and bumps any registry format/stamp version so existing installs refresh registry.bin on boot.
-- Hooks tools/fwprep/data.go so ModelNumber (MPWH3ZD/A, replacing China MPUX3CH/A), RegionInfo (ZD/A),
-  UniqueDeviceID, IOPlatformUUID, SerialNumber, IMEI, IMEI2, EID, and per-app wireless data permissions
-  are written into /private/var without needing a full IPSW reinstall.
-- Hooks tools/fwprep/launchd.go to re-enable Apple ID, AuthKit (akd), FairPlay/ADI, Push, iCloud & Store daemons.
+- Hooks tools/fwprep/launchd.go so iPhone (watch == false) re-enables Apple ID, AuthKit (akd),
+  FairPlay/ADI, Push, iCloud & Store daemons while Apple Watch (watch == true) keeps them disabled
+  so TestWatchKeepsAccountServicesDisabled passes!
+- Hooks tools/fwprep/registry.go and tools/fwprep/data.go so ModelNumber (MPWH3ZD/A, replacing
+  China MPUX3CH/A), RegionInfo (ZD/A), UniqueDeviceID, IOPlatformUUID, SerialNumber, IMEI, IMEI2,
+  and EID are written into registry.bin and /private/var without needing a full IPSW reinstall.
 """
 
 import re
@@ -64,7 +64,7 @@ var D27APCustomIdentity = struct {
 
 // AppleServiceReenableLabels lists all Apple ID, AuthKit (akd), FairPlay/ADI, Push (apsd),
 // iCloud, iMessage/FaceTime (imagent/identityservicesd), and App Store daemons that must be
-// kept in launchd.plist (on-demand) and excluded from disabled.plist.
+// kept in launchd.plist (on-demand) and excluded from disabled.plist on iPhone.
 var AppleServiceReenableLabels = map[string]bool{
 	"com.apple.akd":               true,
 	"com.apple.appleaccountd":     true,
@@ -111,7 +111,13 @@ func D27APCStringBytes(s string) []byte {
 	return b
 }
 
-func FilterDisabledAppleServices(labels []string) []string {
+// FilterDisabledAppleServices keeps Apple Account, FairPlay, Push, iCloud, and Store services
+// enabled on iPhone (watch == false), while keeping them disabled on Apple Watch (watch == true)
+// so upstream TestWatchKeepsAccountServicesDisabled continues to pass.
+func FilterDisabledAppleServices(watch bool, labels []string) []string {
+	if watch {
+		return labels
+	}
 	out := make([]string, 0, len(labels))
 	for _, lbl := range labels {
 		if AppleServiceReenableLabels[strings.TrimSpace(lbl)] {
@@ -160,6 +166,7 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
+    # Normalize any previous wrappers back to plain disabledLabels(...)
     src_new = re.sub(
         r'FilterDisabledAppleServices\(disabledLabels\)\(([^)]*)\)',
         r'disabledLabels(\1)',
@@ -171,38 +178,35 @@ def patch_launchd_go():
         src_new,
     )
     src_new = re.sub(
-        r'FilterDisabledAppleServices\((disabledLabels\([^)]*\))\)',
+        r'FilterDisabledAppleServices\((?:[^,]+,\s*)?(disabledLabels\([^)]*\))\)',
         r'\1',
         src_new,
     )
 
+    # Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v2\\n{m.group(3)}',
+        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v3\\n{m.group(3)}',
         src_new,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
-            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v2\\n{m.group(3)}',
+            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v3\\n{m.group(3)}',
             src_new,
         )
 
+    # Wrap calls to disabledLabels(arg) passing `arg` (watch bool) as the first argument
+    # so watch == true preserves Apple Watch account-service disabling while watch == false enables them.
     src_new, count_call = re.subn(
-        r'(?<!func\s)(?<!FilterDisabledAppleServices\()\b(disabledLabels\([^)]*\))',
-        lambda m: f'FilterDisabledAppleServices({m.group(1)})',
-        src_new,
-    )
-
-    src_new, count_slice = re.subn(
-        r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)(launchdDisabledLabels)\b(?!\()',
-        lambda m: f'{m.group(1)}FilterDisabledAppleServices({m.group(2)})',
+        r'(?<!func\s)(?<!FilterDisabledAppleServices\()\bdisabledLabels\(([^)]+)\)',
+        lambda m: f'FilterDisabledAppleServices({m.group(1).strip()}, disabledLabels({m.group(1)}))',
         src_new,
     )
 
     if src_new != src:
         path.write_text(src_new, encoding="utf-8")
-        print(f"[+] Patched {path} (version_bumps={count_ver}, call_wraps={count_call}, slice_wraps={count_slice})")
+        print(f"[+] Patched {path} (version_bumps={count_ver}, watch_aware_wraps={count_call})")
     else:
         print(f"[=] {path} already patched.")
 
@@ -214,13 +218,11 @@ def patch_registry_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # Strip old helper if re-running
     src = re.sub(r'\n// applyD27APRegistrySpoof overrides[\s\S]*$', '', src)
 
-    # 1. Bump registry version / stamp if present so iDroid refreshes registry.bin at boot
     src, ver_bumps = re.subn(
         r'((?:const\s+)?registry(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v2{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v3{m.group(3)}',
         src,
     )
     if ver_bumps == 0:
@@ -230,10 +232,8 @@ def patch_registry_go():
             src,
         )
 
-    # 2. Replace any hardcoded China model number MPUX3CH/A with MPWH3ZD/A
     src = src.replace("MPUX3CH/A", "MPWH3ZD/A").replace("MPUX3CH", "MPWH3ZD").replace("CH/A", "ZD/A")
 
-    # 3. Direct property key replacements inside registry.go map literals
     src = re.sub(
         r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)',
         lambda m: f'{m.group(1)}D27APCustomIdentity.IOPlatformUUID',
@@ -260,8 +260,7 @@ def patch_registry_go():
         src,
     )
 
-    # 4. Hook applyD27APRegistrySpoof(props) inside any map[string]any registry builder
-    if "applyD27APRegistrySpoof(" not in src:
+    if "applyD27APRegistrySpoof(" not in src and '"IOPlatformUUID": D27APCustomIdentity.IOPlatformUUID' not in src:
         src, hook_cnt = re.subn(
             r'(\b([A-Za-z0-9_]+)\s*:=\s*map\[string\]any\{)',
             lambda m: f'{m.group(1)}\n\t\t"IOPlatformUUID": D27APCustomIdentity.IOPlatformUUID,',
@@ -283,20 +282,16 @@ def patch_data_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # 1. Replace China model/region defaults (MPUX3CH/A -> MPWH3ZD/A, CH/A -> ZD/A)
-    #    so iOS does not enforce China-mainland per-app WLAN/Cellular data blocks on App Store & akd.
     src = src.replace("MPUX3CH/A", "MPWH3ZD/A").replace("MPUX3CH", "MPWH3ZD")
     src = re.sub(r'("RegionInfo"\s*:\s*")CH/A(")', r'\1ZD/A\2', src)
     src = re.sub(r'("RegionCode"\s*:\s*")CH(")', r'\1ZD\2', src)
 
-    # 2. Bump device-identity version/stamp if present so existing installs rewrite identity on next boot
     src, id_bumps = re.subn(
         r'((?:const\s+)?(?:deviceIdentity|identity)(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v2{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v3{m.group(3)}',
         src,
     )
 
-    # 3. Override MobileGestalt / writeIdentity fields
     patterns = [
         (r'("SerialNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.SerialNumber"),
         (r'("UniqueDeviceID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.UniqueDeviceID"),
