@@ -159,20 +159,14 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # 1. Clean up ALL previous FilterDisabledAppleServices wrappers (1-arg, 2-arg, or broken)
+    # 1. Strip EVERY previous FilterDisabledAppleServices(...) call wrapper, even across newlines/spaces
     src_new = re.sub(
-        r'FilterDisabledAppleServices\(disabledLabels\)\(([^)]*)\)',
-        r'disabledLabels(\1)',
+        r'FilterDisabledAppleServices\s*\(\s*(?:[^(),]+,\s*)?(disabledLabels\s*\([^()]*\))\s*\)',
+        r'\1',
         src,
     )
     src_new = re.sub(
-        r'\bfunc\s+FilterDisabledAppleServices\(disabledLabels\(([^)]*)\)\)',
-        r'func disabledLabels(\1)',
-        src_new,
-    )
-    # Match nested parens inside FilterDisabledAppleServices(...disabledLabels(...)...)
-    src_new = re.sub(
-        r'FilterDisabledAppleServices\((?:[^()]+,\s*)?(disabledLabels\([^()]*\))\)',
+        r'FilterDisabledAppleServices\s*\(\s*(launchdDisabledLabels)\s*\)',
         r'\1',
         src_new,
     )
@@ -180,28 +174,32 @@ def patch_launchd_go():
     # 2. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v4\\n{m.group(3)}',
+        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v5\\n{m.group(3)}',
         src_new,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
-            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v4\\n{m.group(3)}',
+            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v5\\n{m.group(3)}',
             src_new,
         )
 
-    # 3. Wrap calls to disabledLabels(arg) with FilterDisabledAppleServices(arg, disabledLabels(arg))
+    # 3. Wrap all calls to disabledLabels(arg) with FilterDisabledAppleServices(arg, disabledLabels(arg))
     src_new, count_call = re.subn(
-        r'(?<!func\s)\bdisabledLabels\(([^()]+)\)',
-        lambda m: f'FilterDisabledAppleServices({m.group(1).strip()}, disabledLabels({m.group(1)}))',
+        r'(?<!func\s)\bdisabledLabels\s*\(([^()]+)\)',
+        lambda m: f'FilterDisabledAppleServices({m.group(1).strip()}, disabledLabels({m.group(1).strip()}))',
         src_new,
     )
 
-    if src_new != src:
-        path.write_text(src_new, encoding="utf-8")
-        print(f"[+] Patched {path} (version_bumps={count_ver}, watch_aware_wraps={count_call})")
-    else:
-        print(f"[=] {path} already patched.")
+    # 4. Also wrap any direct slice range over launchdDisabledLabels using `watch`
+    src_new, count_slice = re.subn(
+        r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)(launchdDisabledLabels)\b(?!\()',
+        lambda m: f'{m.group(1)}FilterDisabledAppleServices(watch, {m.group(2)})',
+        src_new,
+    )
+
+    path.write_text(src_new, encoding="utf-8")
+    print(f"[+] Patched {path} (version_bumps={count_ver}, watch_aware_wraps={count_call + count_slice})")
 
 
 def patch_registry_go():
@@ -215,7 +213,7 @@ def patch_registry_go():
 
     src, ver_bumps = re.subn(
         r'((?:const\s+)?registry(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v4{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v5{m.group(3)}',
         src,
     )
     if ver_bumps == 0:
@@ -281,7 +279,7 @@ def patch_data_go():
 
     src, id_bumps = re.subn(
         r'((?:const\s+)?(?:deviceIdentity|identity)(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v4{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v5{m.group(3)}',
         src,
     )
 
