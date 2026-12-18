@@ -150,11 +150,23 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # 1. Undo any broken wrapper around disabledLabels(watch) function calls
+    # 1. Restore any broken wraps from earlier runs:
+    #    - FilterDisabledAppleServices(disabledLabels)(...) -> disabledLabels(...)
+    #    - func FilterDisabledAppleServices(disabledLabels(watch bool)) -> func disabledLabels(watch bool)
     src_new = re.sub(
         r'FilterDisabledAppleServices\(disabledLabels\)\(([^)]*)\)',
-        r'FilterDisabledAppleServices(disabledLabels(\1))',
+        r'disabledLabels(\1)',
         src,
+    )
+    src_new = re.sub(
+        r'\bfunc\s+FilterDisabledAppleServices\(disabledLabels\(([^)]*)\)\)',
+        r'func disabledLabels(\1)',
+        src_new,
+    )
+    src_new = re.sub(
+        r'FilterDisabledAppleServices\((disabledLabels\([^)]*\))\)',
+        r'\1',
+        src_new,
     )
 
     # 2. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
@@ -170,9 +182,9 @@ def patch_launchd_go():
             src_new,
         )
 
-    # 3. Wrap disabledLabels(arg) calls (where disabledLabels is a func(watch bool) []string)
+    # 3. Wrap only CALLS to disabledLabels(arg) (explicitly excluding `func disabledLabels(...)`)
     src_new, count_call = re.subn(
-        r'(?<!FilterDisabledAppleServices\()\b(disabledLabels\([^)]*\))',
+        r'(?<!func\s)(?<!FilterDisabledAppleServices\()\b(disabledLabels\([^)]*\))',
         lambda m: f'FilterDisabledAppleServices({m.group(1)})',
         src_new,
     )
