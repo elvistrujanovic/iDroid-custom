@@ -150,31 +150,45 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # 1. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
+    # 1. Undo any broken wrapper around disabledLabels(watch) function calls
+    src_new = re.sub(
+        r'FilterDisabledAppleServices\(disabledLabels\)\(([^)]*)\)',
+        r'FilterDisabledAppleServices(disabledLabels(\1))',
+        src,
+    )
+
+    # 2. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
         lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v1\\n{m.group(3)}',
-        src,
+        src_new,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
             lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v1\\n{m.group(3)}',
-            src,
+            src_new,
         )
 
-    # 2. Wrap iteration over launchdDisabledLabels or any disabled-labels slice
-    src_new, count_loop = re.subn(
-        r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)([A-Za-z0-9_]*[Dd]isabled[A-Za-z0-9_]*)\b',
+    # 3. Wrap disabledLabels(arg) calls (where disabledLabels is a func(watch bool) []string)
+    src_new, count_call = re.subn(
+        r'(?<!FilterDisabledAppleServices\()\b(disabledLabels\([^)]*\))',
+        lambda m: f'FilterDisabledAppleServices({m.group(1)})',
+        src_new,
+    )
+
+    # 4. Also wrap slice variables like launchdDisabledLabels if not a function call
+    src_new, count_slice = re.subn(
+        r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)(launchdDisabledLabels)\b(?!\()',
         lambda m: f'{m.group(1)}FilterDisabledAppleServices({m.group(2)})',
         src_new,
     )
 
     if src_new != src:
         path.write_text(src_new, encoding="utf-8")
-        print(f"[+] Patched {path} (version_bumps={count_ver}, filtered_loops={count_loop})")
+        print(f"[+] Patched {path} (version_bumps={count_ver}, call_wraps={count_call}, slice_wraps={count_slice})")
     else:
-        print(f"[=] {path} already patched or pattern differed; inspect manually.")
+        print(f"[=] {path} already patched.")
 
 
 def patch_registry_go():
@@ -184,7 +198,6 @@ def patch_registry_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # Clean up any previously injected applyD27APRegistrySpoof block before re-appending
     src = re.sub(
         r'\n// applyD27APRegistrySpoof overrides[\s\S]*$',
         '',
