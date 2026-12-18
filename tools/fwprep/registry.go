@@ -196,11 +196,11 @@ type regNode struct {
 
 // Values iBoot would fill in from syscfg; anything else left as a placeholder is dropped.
 var fills = map[string][]byte{
-	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
+	"serial-number":           D27APCStringBytes(D27APCustomIdentity.SerialNumber),
 	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
 	"region-info":             D27APCStringBytes(D27APCustomIdentity.RegionInfo),
-	"model-number":            D27APCStringBytes(D27APCustomIdentity.ModelNumber),
-	"regulatory-model-number": []byte("A2649\x00"),
+	"model-number":            D27APCStringBytes(D27APCustomIdentity.BaseModelNumber),
+	"regulatory-model-number": D27APCStringBytes(D27APCustomIdentity.RegulatoryModel),
 	"config-number":           make([]byte, 16),
 	"unique-chip-id":          D27APUniqueChipIDBytes(),
 	"chip-id":                 u32(0x8110),
@@ -248,7 +248,7 @@ var phoneAdded = map[string][]kv{
 var watchFills = map[string][]byte{
 	"chip-id":                 u32(0x8310),
 	"board-id":                u32(0x08),
-	"regulatory-model-number": []byte("A2978\x00"),
+	"regulatory-model-number": D27APCStringBytes(D27APCustomIdentity.RegulatoryModel),
 }
 var watchAdded = map[string][]kv{
 	"chosen": {{"display-scale", vData(u32(2))}},
@@ -258,11 +258,11 @@ var watchAdded = map[string][]kv{
 // chip on board 4): what iBoot would fill in of its own, and a panel at @2x. Its fuse state
 // is the phone's, for the phone's reason: it has SpringBoard, and an activation to be past.
 var padFills = map[string][]byte{
-	"serial-number":           []byte("F2LXJ0NN0J31\x00"),
+	"serial-number":           D27APCStringBytes(D27APCustomIdentity.SerialNumber),
 	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
 	"region-info":             D27APCStringBytes(D27APCustomIdentity.RegionInfo),
-	"model-number":            D27APCStringBytes(D27APCustomIdentity.ModelNumber),
-	"regulatory-model-number": []byte("A2567\x00"),
+	"model-number":            D27APCStringBytes(D27APCustomIdentity.BaseModelNumber),
+	"regulatory-model-number": D27APCStringBytes(D27APCustomIdentity.RegulatoryModel),
 	"board-id":                u32(0x04),
 }
 
@@ -866,7 +866,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "13\n-d27ap-v2-d27ap-v5"
+const registryVersion = "13\n-d27ap-v2-d27ap-v5-d27ap-v6"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
@@ -1048,7 +1048,7 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
 	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
 	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
-	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.ModelNumber)
+	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.BaseModelNumber)
 	props["region-info"] = D27APCStringBytes(D27APCustomIdentity.RegionInfo)
 	props["regulatory-model-number"] = D27APCStringBytes(D27APCustomIdentity.RegulatoryModel)
 	props["unique-chip-id"] = D27APUniqueChipIDBytes()
