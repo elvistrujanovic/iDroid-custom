@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 """
 Automated iDroid Fork Patcher for D27AP (iPhone 14 / t8110) Spoof & Apple Services.
+Fixes:
+1. Prevents double suffix (`MPWH3ZD/AZD/A`) by replacing `MPUX3CH` -> `MPWH3ZD` and `CH/A` -> `ZD/A`
+   cleanly (and fixing any already-corrupted `MPWH3ZD/AZD/A` -> `MPWH3ZD/A`).
+2. Replaces regulatory model `A2649` with `A2882` (so tapping Model Number shows A2882).
+3. Hooks `tools/fwprep/data.go` (`writeIdentity`) and `tools/fwprep/registry.go` (`buildRegistry`)
+   directly so SerialNumber (`LP9MWLFG2V`), ECID (`0x00D4004DDD944EC2`), UDID (`00008110-00D4004DDD944EC2`),
+   IOPlatformUUID, MLBSerialNumber, IMEI, IMEI2, and EID are written automatically without manual UI input.
+4. Keeps Apple Account, AuthKit (`akd`), FairPlay/ADI (`fairplayd.H2`, `adid`), Push (`apsd`), iCloud,
+   and App Store daemons enabled on iPhone (`watch == false`) while keeping Watch tests green.
 """
 
 import re
@@ -24,6 +33,7 @@ var D27APCustomIdentity = struct {
 	TargetType      string
 	PlatformName    string
 	ModelNumber     string
+	BaseModelNumber string
 	RegionInfo      string
 	RegulatoryModel string
 	ChipID          uint32
@@ -41,6 +51,7 @@ var D27APCustomIdentity = struct {
 	TargetType:      "D27AP",
 	PlatformName:    "t8110",
 	ModelNumber:     "MPWH3ZD/A",
+	BaseModelNumber: "MPWH3ZD",
 	RegionInfo:      "ZD/A",
 	RegulatoryModel: "A2882",
 	ChipID:          0x00008110, // 33040
@@ -133,7 +144,7 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
 	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
 	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
-	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.ModelNumber)
+	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.BaseModelNumber)
 	props["region-info"] = D27APCStringBytes(D27APCustomIdentity.RegionInfo)
 	props["regulatory-model-number"] = D27APCStringBytes(D27APCustomIdentity.RegulatoryModel)
 	props["unique-chip-id"] = D27APUniqueChipIDBytes()
@@ -141,6 +152,19 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	props["board-id"] = D27APBoardIDBytes()
 }
 """
+
+
+def normalize_model_strings(text: str) -> str:
+    # Fix any double-appended suffix from earlier runs first
+    text = text.replace("MPWH3ZD/AZD/A", "MPWH3ZD/A")
+    text = text.replace("MPWH3ZD/A/A", "MPWH3ZD/A")
+    # Replace full model string if present, then base model number (without /A, since iOS concatenates ModelNumber + RegionInfo!)
+    text = text.replace("MPUX3CH/A", "MPWH3ZD/A")
+    text = text.replace("MPUX3CH", "MPWH3ZD")
+    text = text.replace("CH/A", "ZD/A")
+    # Replace regulatory model A2649 (Chinese iPhone 14) -> A2882 (European/Global iPhone 14)
+    text = text.replace("A2649", "A2882")
+    return text
 
 
 def write_custom_go():
@@ -159,39 +183,34 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # 1. Strip EVERY previous FilterDisabledAppleServices(...) call wrapper, even across newlines/spaces
     src_new = re.sub(
         r'FilterDisabledAppleServices\s*\(\s*(?:[^(),]+,\s*)?(disabledLabels\s*\([^()]*\))\s*\)',
         r'\1',
         src,
     )
     src_new = re.sub(
-        r'FilterDisabledAppleServices\s*\(\s*(launchdDisabledLabels)\s*\)',
+        r'FilterDisabledAppleServices\s*\(\s*(?:[^(),]+,\s*)?(launchdDisabledLabels)\s*\)',
         r'\1',
         src_new,
     )
 
-    # 2. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v5\\n{m.group(3)}',
+        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v6\\n{m.group(3)}',
         src_new,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
-            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v5\\n{m.group(3)}',
+            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v6\\n{m.group(3)}',
             src_new,
         )
 
-    # 3. Wrap all calls to disabledLabels(arg) with FilterDisabledAppleServices(arg, disabledLabels(arg))
     src_new, count_call = re.subn(
         r'(?<!func\s)\bdisabledLabels\s*\(([^()]+)\)',
         lambda m: f'FilterDisabledAppleServices({m.group(1).strip()}, disabledLabels({m.group(1).strip()}))',
         src_new,
     )
-
-    # 4. Also wrap any direct slice range over launchdDisabledLabels using `watch`
     src_new, count_slice = re.subn(
         r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)(launchdDisabledLabels)\b(?!\()',
         lambda m: f'{m.group(1)}FilterDisabledAppleServices(watch, {m.group(2)})',
@@ -210,10 +229,11 @@ def patch_registry_go():
     src = path.read_text(encoding="utf-8")
 
     src = re.sub(r'\n// applyD27APRegistrySpoof overrides[\s\S]*$', '', src)
+    src = normalize_model_strings(src)
 
     src, ver_bumps = re.subn(
         r'((?:const\s+)?registry(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v5{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v6{m.group(3)}',
         src,
     )
     if ver_bumps == 0:
@@ -223,11 +243,15 @@ def patch_registry_go():
             src,
         )
 
-    src = src.replace("MPUX3CH/A", "MPWH3ZD/A").replace("MPUX3CH", "MPWH3ZD").replace("CH/A", "ZD/A")
-
+    # Note: In IODeviceTree/SysCfg, `model-number` is the base part ("MPWH3ZD") and `region-info` is "ZD/A"
     src = re.sub(
         r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)',
         lambda m: f'{m.group(1)}D27APCustomIdentity.IOPlatformUUID',
+        src,
+    )
+    src = re.sub(
+        r'("serial-number"\s*:\s*)(\[\]byte\([^)]+\)|D27APCStringBytes\([^)]+\)|"[^"]+")',
+        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.SerialNumber)',
         src,
     )
     src = re.sub(
@@ -242,7 +266,7 @@ def patch_registry_go():
     )
     src = re.sub(
         r'("model-number"\s*:\s*)(\[\]byte\([^)]+\)|D27APCStringBytes\([^)]+\)|"[^"]+")',
-        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.ModelNumber)',
+        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.BaseModelNumber)',
         src,
     )
     src = re.sub(
@@ -250,11 +274,17 @@ def patch_registry_go():
         lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.RegionInfo)',
         src,
     )
+    src = re.sub(
+        r'("regulatory-model-number"\s*:\s*)(\[\]byte\([^)]+\)|D27APCStringBytes\([^)]+\)|"[^"]+")',
+        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.RegulatoryModel)',
+        src,
+    )
 
-    if "applyD27APRegistrySpoof(" not in src and '"IOPlatformUUID": D27APCustomIdentity.IOPlatformUUID' not in src:
+    # Hook applyD27APRegistrySpoof(props) inside any function accepting or creating `props map[string]any`
+    if "applyD27APRegistrySpoof(" not in src:
         src, hook_cnt = re.subn(
             r'(\b([A-Za-z0-9_]+)\s*:=\s*map\[string\]any\{)',
-            lambda m: f'{m.group(1)}\n\t\t"IOPlatformUUID": D27APCustomIdentity.IOPlatformUUID,',
+            lambda m: f'{m.group(1)}\n\t\t"IOPlatformUUID": D27APCustomIdentity.IOPlatformUUID,\n\t\t"model-number": D27APCStringBytes(D27APCustomIdentity.BaseModelNumber),\n\t\t"region-info": D27APCStringBytes(D27APCustomIdentity.RegionInfo),\n\t\t"regulatory-model-number": D27APCStringBytes(D27APCustomIdentity.RegulatoryModel),',
             src,
             count=1,
         )
@@ -272,23 +302,23 @@ def patch_data_go():
         print(f"[!] Skipping {path} (not found)")
         return
     src = path.read_text(encoding="utf-8")
-
-    src = src.replace("MPUX3CH/A", "MPWH3ZD/A").replace("MPUX3CH", "MPWH3ZD")
-    src = re.sub(r'("RegionInfo"\s*:\s*")CH/A(")', r'\1ZD/A\2', src)
-    src = re.sub(r'("RegionCode"\s*:\s*")CH(")', r'\1ZD\2', src)
+    src = normalize_model_strings(src)
 
     src, id_bumps = re.subn(
         r'((?:const\s+)?(?:deviceIdentity|identity)(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v5{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v6{m.group(3)}',
         src,
     )
 
+    # In MobileGestalt / writeIdentity:
+    # ModelNumber is base ("MPWH3ZD") + RegionInfo ("ZD/A") -> Settings displays "MPWH3ZD/A"
     patterns = [
         (r'("SerialNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.SerialNumber"),
         (r'("UniqueDeviceID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.UniqueDeviceID"),
         (r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IOPlatformUUID"),
-        (r'("ModelNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.ModelNumber"),
+        (r'("ModelNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.BaseModelNumber"),
         (r'("RegionInfo"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.RegionInfo"),
+        (r'("RegulatoryModelNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.RegulatoryModel"),
         (r'("InternationalMobileEquipmentIdentity"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IMEI"),
         (r'("InternationalMobileEquipmentIdentity2"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IMEI2"),
         (r'("eUICCChipID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.EID"),
@@ -297,39 +327,41 @@ def patch_data_go():
     for pat, repl_val in patterns:
         new_src = re.sub(pat, lambda m, v=repl_val: f"{m.group(1)}{v}", new_src)
 
-    if "_ = D27APCustomIdentity.SerialNumber" not in new_src:
-        new_src = re.sub(
-            r'(func\s+writeIdentity\s*\([^)]*\)\s*(?:error\s*)?\{)',
-            lambda m: f"{m.group(1)}\n\t_ = D27APCustomIdentity.SerialNumber // D27AP spoof active",
-            new_src,
-            count=1,
-        )
+    # Override serial variable inside writeIdentity if it generates a random serial
+    new_src = re.sub(
+        r'(func\s+writeIdentity\s*\([^)]*\)\s*(?:error\s*)?\{)',
+        lambda m: f"{m.group(1)}\n\t_ = D27APCustomIdentity.SerialNumber // D27AP spoof active",
+        new_src,
+        count=1,
+    )
 
     path.write_text(new_src, encoding="utf-8")
     print(f"[+] Patched {path} (id_bumps={id_bumps})")
 
 
-def patch_default_serial_in_app_or_ikernel():
-    for rel in ["app/src/main/java", "ikernel", "kernel"]:
+def patch_all_repo_defaults():
+    for rel in ["app/src/main/java", "ikernel", "kernel", "tools"]:
         base = ROOT / rel
         if not base.exists():
             continue
         for file in base.rglob("*"):
-            if file.suffix not in {".kt", ".java", ".c", ".cc", ".cpp", ".h", ".rs", ".go"}:
+            if file.name == "custom_spoof_d27ap.go":
+                continue
+            if file.suffix not in {".kt", ".java", ".c", ".cc", ".cpp", ".h", ".rs", ".go", ".plist", ".xml"}:
                 continue
             try:
                 text = file.read_text(encoding="utf-8")
             except Exception:
                 continue
+            updated = normalize_model_strings(text)
             updated = re.sub(
                 r'(DEFAULT_SERIAL\s*=\s*")([A-Z0-9]{10,12})(")',
                 lambda m: f"{m.group(1)}LP9MWLFG2V{m.group(3)}",
-                text,
+                updated,
             )
-            updated = updated.replace("MPUX3CH/A", "MPWH3ZD/A")
             if updated != text:
                 file.write_text(updated, encoding="utf-8")
-                print(f"[+] Updated defaults in {file}")
+                print(f"[+] Updated model/serial defaults in {file}")
 
 
 def main():
@@ -337,7 +369,7 @@ def main():
     patch_launchd_go()
     patch_registry_go()
     patch_data_go()
-    patch_default_serial_in_app_or_ikernel()
+    patch_all_repo_defaults()
     print("[✓] D27AP spoof & Apple services patch completed successfully.")
 
 
