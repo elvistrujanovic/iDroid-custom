@@ -25,7 +25,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: tools/fwprep/go.mod
-          cache: true
+          cache: false
 
       - name: Run D27AP Spoof & Apple Services Auto-Patcher
         run: |
