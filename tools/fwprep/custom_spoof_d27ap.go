@@ -45,7 +45,7 @@ var D27APCustomIdentity = struct {
 
 // AppleServiceReenableLabels lists all Apple ID, AuthKit (akd), FairPlay/ADI, Push (apsd),
 // iCloud, iMessage/FaceTime (imagent/identityservicesd), and App Store daemons that must be
-// kept in launchd.plist (on-demand) and excluded from disabled.plist.
+// kept in launchd.plist (on-demand) and excluded from disabled.plist on iPhone.
 var AppleServiceReenableLabels = map[string]bool{
 	"com.apple.akd":               true,
 	"com.apple.appleaccountd":     true,
@@ -92,7 +92,13 @@ func D27APCStringBytes(s string) []byte {
 	return b
 }
 
-func FilterDisabledAppleServices(labels []string) []string {
+// FilterDisabledAppleServices keeps Apple Account, FairPlay, Push, iCloud, and Store services
+// enabled on iPhone (watch == false), while keeping them disabled on Apple Watch (watch == true)
+// so upstream TestWatchKeepsAccountServicesDisabled continues to pass.
+func FilterDisabledAppleServices(watch bool, labels []string) []string {
+	if watch {
+		return labels
+	}
 	out := make([]string, 0, len(labels))
 	for _, lbl := range labels {
 		if AppleServiceReenableLabels[strings.TrimSpace(lbl)] {
