@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """
 Automated iDroid Fork Patcher for D27AP (iPhone 14 / t8110) Spoof & Apple Services.
-- Injects custom_spoof_d27ap.go with D27AP / MPWH3ZD/A (ZD/A) / LP9MWLFG2V / ECID / UUID / IMEI / EID.
-- Hooks tools/fwprep/launchd.go so iPhone (watch == false) re-enables Apple ID, AuthKit (akd),
-  FairPlay/ADI, Push, iCloud & Store daemons while Apple Watch (watch == true) keeps them disabled
-  so TestWatchKeepsAccountServicesDisabled passes!
-- Hooks tools/fwprep/registry.go and tools/fwprep/data.go so ModelNumber (MPWH3ZD/A, replacing
-  China MPUX3CH/A), RegionInfo (ZD/A), UniqueDeviceID, IOPlatformUUID, SerialNumber, IMEI, IMEI2,
-  and EID are written into registry.bin and /private/var without needing a full IPSW reinstall.
 """
 
 import re
@@ -166,7 +159,7 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # Normalize any previous wrappers back to plain disabledLabels(...)
+    # 1. Clean up ALL previous FilterDisabledAppleServices wrappers (1-arg, 2-arg, or broken)
     src_new = re.sub(
         r'FilterDisabledAppleServices\(disabledLabels\)\(([^)]*)\)',
         r'disabledLabels(\1)',
@@ -177,29 +170,29 @@ def patch_launchd_go():
         r'func disabledLabels(\1)',
         src_new,
     )
+    # Match nested parens inside FilterDisabledAppleServices(...disabledLabels(...)...)
     src_new = re.sub(
-        r'FilterDisabledAppleServices\((?:[^,]+,\s*)?(disabledLabels\([^)]*\))\)',
+        r'FilterDisabledAppleServices\((?:[^()]+,\s*)?(disabledLabels\([^()]*\))\)',
         r'\1',
         src_new,
     )
 
-    # Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
+    # 2. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v3\\n{m.group(3)}',
+        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v4\\n{m.group(3)}',
         src_new,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
-            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v3\\n{m.group(3)}',
+            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v4\\n{m.group(3)}',
             src_new,
         )
 
-    # Wrap calls to disabledLabels(arg) passing `arg` (watch bool) as the first argument
-    # so watch == true preserves Apple Watch account-service disabling while watch == false enables them.
+    # 3. Wrap calls to disabledLabels(arg) with FilterDisabledAppleServices(arg, disabledLabels(arg))
     src_new, count_call = re.subn(
-        r'(?<!func\s)(?<!FilterDisabledAppleServices\()\bdisabledLabels\(([^)]+)\)',
+        r'(?<!func\s)\bdisabledLabels\(([^()]+)\)',
         lambda m: f'FilterDisabledAppleServices({m.group(1).strip()}, disabledLabels({m.group(1)}))',
         src_new,
     )
@@ -222,7 +215,7 @@ def patch_registry_go():
 
     src, ver_bumps = re.subn(
         r'((?:const\s+)?registry(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v3{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v4{m.group(3)}',
         src,
     )
     if ver_bumps == 0:
@@ -288,7 +281,7 @@ def patch_data_go():
 
     src, id_bumps = re.subn(
         r'((?:const\s+)?(?:deviceIdentity|identity)(?:Format)?Version\s*:?=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v3{m.group(3)}',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v4{m.group(3)}',
         src,
     )
 
