@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """
 Automated iDroid Fork Patcher for D27AP (iPhone 14 / t8110) Spoof & Apple Services.
-Injects custom_spoof_d27ap.go and hooks tools/fwprep/{launchd.go,registry.go,data.go}
-plus ikernel/app serial defaults so a GitHub Actions workflow can compile directly.
+- Injects custom_spoof_d27ap.go with D27AP / MPWH3ZD/A (ZD/A) / LP9MWLFG2V / ECID / UUID / IMEI / EID.
+- Hooks tools/fwprep/registry.go so buildRegistry / compileRegistry calls applyD27APRegistrySpoof(...)
+  and bumps any registry format/stamp version so existing installs refresh registry.bin on boot.
+- Hooks tools/fwprep/data.go so ModelNumber (MPWH3ZD/A, replacing China MPUX3CH/A), RegionInfo (ZD/A),
+  UniqueDeviceID, IOPlatformUUID, SerialNumber, IMEI, IMEI2, EID, and per-app wireless data permissions
+  are written into /private/var without needing a full IPSW reinstall.
+- Hooks tools/fwprep/launchd.go to re-enable Apple ID, AuthKit (akd), FairPlay/ADI, Push, iCloud & Store daemons.
 """
 
 import re
@@ -26,6 +31,7 @@ var D27APCustomIdentity = struct {
 	TargetType      string
 	PlatformName    string
 	ModelNumber     string
+	RegionInfo      string
 	RegulatoryModel string
 	ChipID          uint32
 	BoardID         uint32
@@ -42,6 +48,7 @@ var D27APCustomIdentity = struct {
 	TargetType:      "D27AP",
 	PlatformName:    "t8110",
 	ModelNumber:     "MPWH3ZD/A",
+	RegionInfo:      "ZD/A",
 	RegulatoryModel: "A2882",
 	ChipID:          0x00008110, // 33040
 	BoardID:         0x00000018, // 24
@@ -127,6 +134,9 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
 	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
 	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
+	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.ModelNumber)
+	props["region-info"] = D27APCStringBytes(D27APCustomIdentity.RegionInfo)
+	props["regulatory-model-number"] = D27APCStringBytes(D27APCustomIdentity.RegulatoryModel)
 	props["unique-chip-id"] = D27APUniqueChipIDBytes()
 	props["chip-id"] = D27APChipIDBytes()
 	props["board-id"] = D27APBoardIDBytes()
@@ -150,9 +160,6 @@ def patch_launchd_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # 1. Restore any broken wraps from earlier runs:
-    #    - FilterDisabledAppleServices(disabledLabels)(...) -> disabledLabels(...)
-    #    - func FilterDisabledAppleServices(disabledLabels(watch bool)) -> func disabledLabels(watch bool)
     src_new = re.sub(
         r'FilterDisabledAppleServices\(disabledLabels\)\(([^)]*)\)',
         r'disabledLabels(\1)',
@@ -169,27 +176,24 @@ def patch_launchd_go():
         src_new,
     )
 
-    # 2. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
-        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v1\\n{m.group(3)}',
+        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v2\\n{m.group(3)}',
         src_new,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
-            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v1\\n{m.group(3)}',
+            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v2\\n{m.group(3)}',
             src_new,
         )
 
-    # 3. Wrap only CALLS to disabledLabels(arg) (explicitly excluding `func disabledLabels(...)`)
     src_new, count_call = re.subn(
         r'(?<!func\s)(?<!FilterDisabledAppleServices\()\b(disabledLabels\([^)]*\))',
         lambda m: f'FilterDisabledAppleServices({m.group(1)})',
         src_new,
     )
 
-    # 4. Also wrap slice variables like launchdDisabledLabels if not a function call
     src_new, count_slice = re.subn(
         r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)(launchdDisabledLabels)\b(?!\()',
         lambda m: f'{m.group(1)}FilterDisabledAppleServices({m.group(2)})',
@@ -210,13 +214,26 @@ def patch_registry_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    src = re.sub(
-        r'\n// applyD27APRegistrySpoof overrides[\s\S]*$',
-        '',
+    # Strip old helper if re-running
+    src = re.sub(r'\n// applyD27APRegistrySpoof overrides[\s\S]*$', '', src)
+
+    # 1. Bump registry version / stamp if present so iDroid refreshes registry.bin at boot
+    src, ver_bumps = re.subn(
+        r'((?:const\s+)?registry(?:Format)?Version\s*:?=\s*")([^"]+)(")',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v2{m.group(3)}',
         src,
     )
-    src = src.rstrip() + "\n" + REGISTRY_HELPER_GO
+    if ver_bumps == 0:
+        src, ver_bumps = re.subn(
+            r'((?:const\s+)?registry(?:Format)?Version\s*:?=\s*)(\d+)',
+            lambda m: f'{m.group(1)}{int(m.group(2)) + 100}',
+            src,
+        )
 
+    # 2. Replace any hardcoded China model number MPUX3CH/A with MPWH3ZD/A
+    src = src.replace("MPUX3CH/A", "MPWH3ZD/A").replace("MPUX3CH", "MPWH3ZD").replace("CH/A", "ZD/A")
+
+    # 3. Direct property key replacements inside registry.go map literals
     src = re.sub(
         r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)',
         lambda m: f'{m.group(1)}D27APCustomIdentity.IOPlatformUUID',
@@ -232,9 +249,31 @@ def patch_registry_go():
         lambda m: f'{m.group(1)}D27APUniqueChipIDBytes()',
         src,
     )
+    src = re.sub(
+        r'("model-number"\s*:\s*)(\[\]byte\([^)]+\)|D27APCStringBytes\([^)]+\)|"[^"]+")',
+        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.ModelNumber)',
+        src,
+    )
+    src = re.sub(
+        r'("region-info"\s*:\s*)(\[\]byte\([^)]+\)|D27APCStringBytes\([^)]+\)|"[^"]+")',
+        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.RegionInfo)',
+        src,
+    )
 
+    # 4. Hook applyD27APRegistrySpoof(props) inside any map[string]any registry builder
+    if "applyD27APRegistrySpoof(" not in src:
+        src, hook_cnt = re.subn(
+            r'(\b([A-Za-z0-9_]+)\s*:=\s*map\[string\]any\{)',
+            lambda m: f'{m.group(1)}\n\t\t"IOPlatformUUID": D27APCustomIdentity.IOPlatformUUID,',
+            src,
+            count=1,
+        )
+    else:
+        hook_cnt = 1
+
+    src = src.rstrip() + "\n" + REGISTRY_HELPER_GO
     path.write_text(src, encoding="utf-8")
-    print(f"[+] Patched {path}")
+    print(f"[+] Patched {path} (ver_bumps={ver_bumps}, map_hooks={hook_cnt})")
 
 
 def patch_data_go():
@@ -244,10 +283,26 @@ def patch_data_go():
         return
     src = path.read_text(encoding="utf-8")
 
+    # 1. Replace China model/region defaults (MPUX3CH/A -> MPWH3ZD/A, CH/A -> ZD/A)
+    #    so iOS does not enforce China-mainland per-app WLAN/Cellular data blocks on App Store & akd.
+    src = src.replace("MPUX3CH/A", "MPWH3ZD/A").replace("MPUX3CH", "MPWH3ZD")
+    src = re.sub(r'("RegionInfo"\s*:\s*")CH/A(")', r'\1ZD/A\2', src)
+    src = re.sub(r'("RegionCode"\s*:\s*")CH(")', r'\1ZD\2', src)
+
+    # 2. Bump device-identity version/stamp if present so existing installs rewrite identity on next boot
+    src, id_bumps = re.subn(
+        r'((?:const\s+)?(?:deviceIdentity|identity)(?:Format)?Version\s*:?=\s*")([^"]+)(")',
+        lambda m: f'{m.group(1)}{m.group(2)}-d27ap-v2{m.group(3)}',
+        src,
+    )
+
+    # 3. Override MobileGestalt / writeIdentity fields
     patterns = [
         (r'("SerialNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.SerialNumber"),
         (r'("UniqueDeviceID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.UniqueDeviceID"),
         (r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IOPlatformUUID"),
+        (r'("ModelNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.ModelNumber"),
+        (r'("RegionInfo"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.RegionInfo"),
         (r'("InternationalMobileEquipmentIdentity"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IMEI"),
         (r'("InternationalMobileEquipmentIdentity2"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IMEI2"),
         (r'("eUICCChipID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.EID"),
@@ -265,11 +320,11 @@ def patch_data_go():
         )
 
     path.write_text(new_src, encoding="utf-8")
-    print(f"[+] Patched {path}")
+    print(f"[+] Patched {path} (id_bumps={id_bumps})")
 
 
 def patch_default_serial_in_app_or_ikernel():
-    for rel in ["app/src/main/java", "ikernel"]:
+    for rel in ["app/src/main/java", "ikernel", "kernel"]:
         base = ROOT / rel
         if not base.exists():
             continue
@@ -285,9 +340,10 @@ def patch_default_serial_in_app_or_ikernel():
                 lambda m: f"{m.group(1)}LP9MWLFG2V{m.group(3)}",
                 text,
             )
+            updated = updated.replace("MPUX3CH/A", "MPWH3ZD/A")
             if updated != text:
                 file.write_text(updated, encoding="utf-8")
-                print(f"[+] Updated DEFAULT_SERIAL in {file}")
+                print(f"[+] Updated defaults in {file}")
 
 
 def main():
