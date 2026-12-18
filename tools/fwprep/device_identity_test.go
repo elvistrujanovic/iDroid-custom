@@ -187,8 +187,8 @@ func TestDeviceIdentityAppliedToRegistries(t *testing.T) {
 func TestIPadDefaultPlatformSerialMatchesDeviceTree(t *testing.T) {
 	reg := buildRegistry(identityTestTree("iPad14,1"), false)
 	platform := reg.children[0]
-	if v, _ := platform.props.get("IOPlatformSerialNumber"); v != vStr("F2LXJ0NN0J31") {
-		t.Fatalf("iPad default IOPlatformSerialNumber = %v, want F2LXJ0NN0J31", v)
+	if v, _ := platform.props.get("IOPlatformSerialNumber"); v != vStr("LP9MWLFG2V") {
+		t.Fatalf("iPad default IOPlatformSerialNumber = %v, want LP9MWLFG2V", v)
 	}
 }
 

@@ -199,7 +199,7 @@ var fills = map[string][]byte{
 	"serial-number":           D27APCStringBytes(D27APCustomIdentity.SerialNumber),
 	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
 	"region-info":             D27APCStringBytes(D27APCustomIdentity.RegionInfo),
-	"model-number":            D27APCStringBytes(D27APCustomIdentity.BaseModelNumber),
+	"model-number":            D27APCStringBytes(D27APCustomIdentity.ShortModelNumber),
 	"regulatory-model-number": D27APCStringBytes(D27APCustomIdentity.RegulatoryModel),
 	"config-number":           make([]byte, 16),
 	"unique-chip-id":          D27APUniqueChipIDBytes(),
@@ -261,7 +261,7 @@ var padFills = map[string][]byte{
 	"serial-number":           D27APCStringBytes(D27APCustomIdentity.SerialNumber),
 	"mlb-serial-number":       D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber),
 	"region-info":             D27APCStringBytes(D27APCustomIdentity.RegionInfo),
-	"model-number":            D27APCStringBytes(D27APCustomIdentity.BaseModelNumber),
+	"model-number":            D27APCStringBytes(D27APCustomIdentity.ShortModelNumber),
 	"regulatory-model-number": D27APCStringBytes(D27APCustomIdentity.RegulatoryModel),
 	"board-id":                u32(0x04),
 }
@@ -866,7 +866,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "13\n-d27ap-v2-d27ap-v5-d27ap-v6"
+const registryVersion = "13\n-d27ap-v2-d27ap-v5-d27ap-v6-d27ap-v7"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from
@@ -1038,7 +1038,8 @@ func registryCmd(args []string) error {
 	return makeRegistry(fl.Arg(0), fl.Arg(1), *camera)
 }
 
-// applyD27APRegistrySpoof overrides root and /chosen Device Tree properties with D27APCustomIdentity.
+// applyD27APRegistrySpoof populates IODeviceTree root and /chosen properties (including `unique-chip-id`,
+// which FairPlay / CoreADI NACInit reads from IORegistry).
 func applyD27APRegistrySpoof(props map[string]any) {
 	if props == nil {
 		return
@@ -1048,7 +1049,7 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
 	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
 	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
-	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.BaseModelNumber)
+	props["model-number"] = D27APCStringBytes(D27APCustomIdentity.ShortModelNumber)
 	props["region-info"] = D27APCStringBytes(D27APCustomIdentity.RegionInfo)
 	props["regulatory-model-number"] = D27APCStringBytes(D27APCustomIdentity.RegulatoryModel)
 	props["unique-chip-id"] = D27APUniqueChipIDBytes()

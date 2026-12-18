@@ -6,43 +6,44 @@ import (
 )
 
 // D27APCustomIdentity holds the complete spoofed hardware profile for iPhone 14 (iPhone14,7 / D27AP / t8110).
-// Wi-Fi and Bluetooth MAC addresses are intentionally omitted so iDroid passes through the Android host MACs.
+// Note: iOS Settings displays ModelNumber + RegionInfo ("MPWH3" + "ZD/A" = "MPWH3ZD/A").
+// Wi-Fi and Bluetooth MAC addresses are omitted so iDroid passes through the Android host MACs.
 var D27APCustomIdentity = struct {
-	ProductType     string
-	TargetType      string
-	PlatformName    string
-	ModelNumber     string
-	BaseModelNumber string
-	RegionInfo      string
-	RegulatoryModel string
-	ChipID          uint32
-	BoardID         uint32
-	UniqueChipID    uint64
-	SerialNumber    string
-	MLBSerialNumber string
-	UniqueDeviceID  string
-	IOPlatformUUID  string
-	IMEI            string
-	IMEI2           string
-	EID             string
+	ProductType      string
+	TargetType       string
+	PlatformName     string
+	FullModelNumber  string
+	ShortModelNumber string
+	RegionInfo       string
+	RegulatoryModel  string
+	ChipID           uint32
+	BoardID          uint32
+	UniqueChipID     uint64
+	SerialNumber     string
+	MLBSerialNumber  string
+	UniqueDeviceID   string
+	IOPlatformUUID   string
+	IMEI             string
+	IMEI2            string
+	EID              string
 }{
-	ProductType:     "iPhone14,7",
-	TargetType:      "D27AP",
-	PlatformName:    "t8110",
-	ModelNumber:     "MPWH3ZD/A",
-	BaseModelNumber: "MPWH3ZD",
-	RegionInfo:      "ZD/A",
-	RegulatoryModel: "A2882",
-	ChipID:          0x00008110, // 33040
-	BoardID:         0x00000018, // 24
-	UniqueChipID:    0x00D4004DDD944EC2,
-	SerialNumber:    "LP9MWLFG2V",
-	MLBSerialNumber: "C022345F9RF8GDL7M",
-	UniqueDeviceID:  "00008110-00D4004DDD944EC2",
-	IOPlatformUUID:  "9A9B009D-D3D7-4091-89FE-0EC1202FF887",
-	IMEI:            "356852888566647",
-	IMEI2:           "356852888656075",
-	EID:             "89049032007108882600144444200052",
+	ProductType:      "iPhone14,7",
+	TargetType:       "D27AP",
+	PlatformName:     "t8110",
+	FullModelNumber:  "MPWH3ZD/A",
+	ShortModelNumber: "MPWH3",
+	RegionInfo:       "ZD/A",
+	RegulatoryModel:  "A2882",
+	ChipID:           0x00008110, // 33040
+	BoardID:          0x00000018, // 24
+	UniqueChipID:     0x00D4004DDD944EC2,
+	SerialNumber:     "LP9MWLFG2V",
+	MLBSerialNumber:  "C022345F9RF8GDL7M",
+	UniqueDeviceID:   "00008110-00D4004DDD944EC2",
+	IOPlatformUUID:   "9A9B009D-D3D7-4091-89FE-0EC1202FF887",
+	IMEI:             "356852888566647",
+	IMEI2:            "356852888656075",
+	EID:              "89049032007108882600144444200052",
 }
 
 // AppleServiceReenableLabels lists all Apple ID, AuthKit (akd), FairPlay/ADI, Push (apsd),
