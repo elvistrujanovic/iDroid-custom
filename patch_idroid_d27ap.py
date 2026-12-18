@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FWPREP_DIR = ROOT / "tools" / "fwprep"
 
-CUSTOM_GO = """package main
+CUSTOM_GO = r"""package main
 
 import (
 	"encoding/binary"
@@ -98,6 +98,12 @@ func D27APUniqueChipIDBytes() []byte {
 	return b
 }
 
+func D27APCStringBytes(s string) []byte {
+	b := make([]byte, len(s)+1)
+	copy(b, s)
+	return b
+}
+
 func FilterDisabledAppleServices(labels []string) []string {
 	out := make([]string, 0, len(labels))
 	for _, lbl := range labels {
@@ -116,11 +122,11 @@ func applyD27APRegistrySpoof(props map[string]any) {
 	if props == nil {
 		return
 	}
-	props["serial-number"] = []byte(D27APCustomIdentity.SerialNumber + "\x00")
-	props["mlb-serial-number"] = []byte(D27APCustomIdentity.MLBSerialNumber + "\x00")
+	props["serial-number"] = D27APCStringBytes(D27APCustomIdentity.SerialNumber)
+	props["mlb-serial-number"] = D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber)
 	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
-	props["target-type"] = []byte(D27APCustomIdentity.TargetType + "\x00")
-	props["platform-name"] = []byte(D27APCustomIdentity.PlatformName + "\x00")
+	props["target-type"] = D27APCStringBytes(D27APCustomIdentity.TargetType)
+	props["platform-name"] = D27APCStringBytes(D27APCustomIdentity.PlatformName)
 	props["unique-chip-id"] = D27APUniqueChipIDBytes()
 	props["chip-id"] = D27APChipIDBytes()
 	props["board-id"] = D27APBoardIDBytes()
@@ -178,8 +184,13 @@ def patch_registry_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    if "applyD27APRegistrySpoof" not in src:
-        src = src.rstrip() + "\n" + REGISTRY_HELPER_GO
+    # Clean up any previously injected applyD27APRegistrySpoof block before re-appending
+    src = re.sub(
+        r'\n// applyD27APRegistrySpoof overrides[\s\S]*$',
+        '',
+        src,
+    )
+    src = src.rstrip() + "\n" + REGISTRY_HELPER_GO
 
     src = re.sub(
         r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)',
@@ -187,8 +198,8 @@ def patch_registry_go():
         src,
     )
     src = re.sub(
-        r'("mlb-serial-number"\s*:\s*)(\[\]byte\([^)]+\)|"[^"]+")',
-        lambda m: f'{m.group(1)}[]byte(D27APCustomIdentity.MLBSerialNumber + "\\x00")',
+        r'("mlb-serial-number"\s*:\s*)(\[\]byte\([^)]+\)|D27APCStringBytes\([^)]+\)|"[^"]+")',
+        lambda m: f'{m.group(1)}D27APCStringBytes(D27APCustomIdentity.MLBSerialNumber)',
         src,
     )
     src = re.sub(
