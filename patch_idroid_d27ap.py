@@ -5,7 +5,6 @@ Injects custom_spoof_d27ap.go and hooks tools/fwprep/{launchd.go,registry.go,dat
 plus ikernel/app serial defaults so a GitHub Actions workflow can compile directly.
 """
 
-import os
 import re
 import sys
 from pathlib import Path
@@ -131,20 +130,20 @@ def patch_launchd_go():
     # 1. Bump launchdPruneVersion so existing installs re-prune launchd.plist.orig
     src_new, count_ver = re.subn(
         r'(const\s+launchdPruneVersion\s*=\s*")([^"]+)(")',
-        r'\g<1>p1-2-d27ap-appleid-v1\\n\g<3>',
+        lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v1\n{m.group(3)}',
         src,
     )
     if count_ver == 0:
         src_new, count_ver = re.subn(
             r'(launchdPruneVersion\s*:?=\s*")([^"]+)(")',
-            r'\g<1>p1-2-d27ap-appleid-v1\\n\g<3>',
+            lambda m: f'{m.group(1)}p1-2-d27ap-appleid-v1\n{m.group(3)}',
             src,
         )
 
-    # 2. Wrap iteration over launchdDisabledLabels with FilterDisabledAppleServices(...)
+    # 2. Wrap iteration over launchdDisabledLabels or any disabled-labels slice
     src_new, count_loop = re.subn(
-        r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)(launchdDisabledLabels)',
-        r'\1FilterDisabledAppleServices(\2)',
+        r'(for\s+[A-Za-z0-9_,\s]+\s*:=\s*range\s+)([A-Za-z0-9_]*[Dd]isabled[A-Za-z0-9_]*)',
+        lambda m: f'{m.group(1)}FilterDisabledAppleServices({m.group(2)})',
         src_new,
     )
 
@@ -162,40 +161,55 @@ def patch_registry_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # Inject an init/override helper into registry.go that sets root/chosen IOKit properties
-    helper_block = """
+    helper_block = (
+        "
 // applyD27APRegistrySpoof overrides root and /chosen Device Tree properties with D27APCustomIdentity.
-func applyD27APRegistrySpoof(props map[string]any) {
-	if props == nil {
-		return
-	}
-	props["serial-number"] = []byte(D27APCustomIdentity.SerialNumber + "\x00")
-	props["mlb-serial-number"] = []byte(D27APCustomIdentity.MLBSerialNumber + "\x00")
-	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
-	props["target-type"] = []byte(D27APCustomIdentity.TargetType + "\x00")
-	props["platform-name"] = []byte(D27APCustomIdentity.PlatformName + "\x00")
-	props["unique-chip-id"] = D27APUniqueChipIDBytes()
-	props["chip-id"] = D27APChipIDBytes()
-	props["board-id"] = D27APBoardIDBytes()
-}
-"""
+"
+        "func applyD27APRegistrySpoof(props map[string]any) {
+"
+        "	if props == nil {
+"
+        "		return
+"
+        "	}
+"
+        '	props["serial-number"] = []byte(D27APCustomIdentity.SerialNumber + "\x00")
+'
+        '	props["mlb-serial-number"] = []byte(D27APCustomIdentity.MLBSerialNumber + "\x00")
+'
+        '	props["IOPlatformUUID"] = D27APCustomIdentity.IOPlatformUUID
+'
+        '	props["target-type"] = []byte(D27APCustomIdentity.TargetType + "\x00")
+'
+        '	props["platform-name"] = []byte(D27APCustomIdentity.PlatformName + "\x00")
+'
+        '	props["unique-chip-id"] = D27APUniqueChipIDBytes()
+'
+        '	props["chip-id"] = D27APChipIDBytes()
+'
+        '	props["board-id"] = D27APBoardIDBytes()
+'
+        "}
+"
+    )
     if "applyD27APRegistrySpoof" not in src:
-        src = src.rstrip() + "\n" + helper_block
+        src = src.rstrip() + "
+" + helper_block
 
-    # Replace common hardcoded/random serial or UUID assignments in registry.go if present
+    # Use lambda replacements so Python 3.14 re.sub never parses Go escape sequences (�)
     src = re.sub(
         r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)',
-        r'\1D27APCustomIdentity.IOPlatformUUID',
+        lambda m: f'{m.group(1)}D27APCustomIdentity.IOPlatformUUID',
         src,
     )
     src = re.sub(
         r'("mlb-serial-number"\s*:\s*)(\[\]byte\([^)]+\)|"[^"]+")',
-        r'\1[]byte(D27APCustomIdentity.MLBSerialNumber + "\x00")',
+        lambda m: f'{m.group(1)}[]byte(D27APCustomIdentity.MLBSerialNumber + "\x00")',
         src,
     )
     src = re.sub(
         r'("unique-chip-id"\s*:\s*)([A-Za-z0-9_().[\]]+)',
-        r'\1D27APUniqueChipIDBytes()',
+        lambda m: f'{m.group(1)}D27APUniqueChipIDBytes()',
         src,
     )
 
@@ -210,37 +224,33 @@ def patch_data_go():
         return
     src = path.read_text(encoding="utf-8")
 
-    # Hook writeIdentity so generated identity metadata uses D27APCustomIdentity values
     patterns = [
-        (r'("SerialNumber"\s*:\s*)([A-Za-z0-9_().]+)', r'\1D27APCustomIdentity.SerialNumber'),
-        (r'("UniqueDeviceID"\s*:\s*)([A-Za-z0-9_().]+)', r'\1D27APCustomIdentity.UniqueDeviceID'),
-        (r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)', r'\1D27APCustomIdentity.IOPlatformUUID'),
-        (r'("InternationalMobileEquipmentIdentity"\s*:\s*)([A-Za-z0-9_().]+)', r'\1D27APCustomIdentity.IMEI'),
-        (r'("InternationalMobileEquipmentIdentity2"\s*:\s*)([A-Za-z0-9_().]+)', r'\1D27APCustomIdentity.IMEI2'),
-        (r'("eUICCChipID"\s*:\s*)([A-Za-z0-9_().]+)', r'\1D27APCustomIdentity.EID'),
+        (r'("SerialNumber"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.SerialNumber"),
+        (r'("UniqueDeviceID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.UniqueDeviceID"),
+        (r'("IOPlatformUUID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IOPlatformUUID"),
+        (r'("InternationalMobileEquipmentIdentity"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IMEI"),
+        (r'("InternationalMobileEquipmentIdentity2"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.IMEI2"),
+        (r'("eUICCChipID"\s*:\s*)([A-Za-z0-9_().]+)', "D27APCustomIdentity.EID"),
     ]
     new_src = src
-    for pat, repl in patterns:
-        new_src = re.sub(pat, repl, new_src)
+    for pat, repl_val in patterns:
+        new_src = re.sub(pat, lambda m, v=repl_val: f"{m.group(1)}{v}", new_src)
 
-    # Also ensure writeIdentity function body forces serial/UDID variables if declared locally
-    new_src = re.sub(
-        r'(func\s+writeIdentity\s*\([^)]*\)\s*(?:error\s*)?\{)',
-        r'\1\n\t_ = D27APCustomIdentity.SerialNumber // D27AP spoof active',
-        new_src,
-        count=1,
-    )
+    if "_ = D27APCustomIdentity.SerialNumber" not in new_src:
+        new_src = re.sub(
+            r'(func\s+writeIdentity\s*\([^)]*\)\s*(?:error\s*)?\{)',
+            lambda m: f"{m.group(1)}
+	_ = D27APCustomIdentity.SerialNumber // D27AP spoof active",
+            new_src,
+            count=1,
+        )
 
     path.write_text(new_src, encoding="utf-8")
     print(f"[+] Patched {path}")
 
 
 def patch_default_serial_in_app_or_ikernel():
-    # Update any fallback serial generator or default serial constant across app/ikernel if present
-    for rel in [
-        "app/src/main/java",
-        "ikernel",
-    ]:
+    for rel in ["app/src/main/java", "ikernel"]:
         base = ROOT / rel
         if not base.exists():
             continue
@@ -251,10 +261,9 @@ def patch_default_serial_in_app_or_ikernel():
                 text = file.read_text(encoding="utf-8")
             except Exception:
                 continue
-            # Replace default placeholder serial if an obvious DEFAULT_SERIAL constant exists
             updated = re.sub(
                 r'(DEFAULT_SERIAL\s*=\s*")([A-Z0-9]{10,12})(")',
-                r'\g<1>LP9MWLFG2V\g<3>',
+                lambda m: f"{m.group(1)}LP9MWLFG2V{m.group(3)}",
                 text,
             )
             if updated != text:
@@ -268,7 +277,7 @@ def main():
     patch_registry_go()
     patch_data_go()
     patch_default_serial_in_app_or_ikernel()
-    print("[✓] D27AP spoof & Apple services patch completed successfully.")
+    print("[âœ“] D27AP spoof & Apple services patch completed successfully.")
 
 
 if __name__ == "__main__":
